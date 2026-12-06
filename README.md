@@ -89,7 +89,7 @@ Every message:
 - `can_frames_missed_total` — gaps in the counter.
 - `can_sequence_restarts_total` — the counter went backwards, meaning the sender restarted. Never counted as missed.
 
-"Backwards" means a step of at least half the counter's range, since a counter alone can't tell a restart from a long gap. A 4-byte counter never gets near that; an 8-bit one does. A sender that stops above 128 and restarts at 0 is counted as 255 minus its last value frames lost instead of a restart (on the bench, `cabin_temp` stopping at 133 counted 122).
+"Backwards" means a step of at least half the counter's range. A counter alone can't tell that from a long gap, and a 4-byte counter never gets near half its range, but an 8-bit one does. When the frames are too far apart for the missing numbers to have been sent (the catalog's period or minimum gap, plus a second for queueing), colcan counts a restart instead of losses.
 
 Timing and counters disagree in predictable ways:
 

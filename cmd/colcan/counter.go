@@ -5,6 +5,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -80,11 +81,31 @@ func seqGap(last, seq uint32, modulus uint64) (missed uint64, restart bool) {
 	return 0, true
 }
 
+// queueSlack is how long a frame may have waited in a transmit queue before
+// it reached the bus. The bench's 1000-frame queue holds about 250 ms of
+// traffic at 500 kbit/s.
+const queueSlack = time.Second
+
+// couldHaveSent reports whether a sender that never sends faster than once
+// per fastest could have sent missed+1 frames in elapsed: the ones that went
+// missing and the one that just arrived. When it couldn't have, the counter
+// didn't skip ahead; the sender restarted and began counting from 0. That is
+// how an 8-bit counter that restarts from above 128 is told from a gap.
+func couldHaveSent(missed uint64, elapsed, fastest time.Duration) bool {
+	// No promised interval, or a clock that stepped backwards: can't judge,
+	// so leave the counter's own reading alone.
+	if fastest <= 0 || elapsed < 0 {
+		return true
+	}
+	return missed+1 <= uint64((elapsed+queueSlack)/fastest)
+}
+
 type counterMonitor struct {
-	iface string
-	spec  messageSpec
-	last  uint32
-	seen  bool
+	iface  string
+	spec   messageSpec
+	last   uint32
+	lastRx time.Time
+	seen   bool
 
 	missed   prometheus.Counter
 	restarts prometheus.Counter
@@ -105,13 +126,19 @@ func (m *counterMonitor) observe(f Frame) {
 	if !ok {
 		return
 	}
-	prev, seen := m.last, m.seen
-	m.last, m.seen = seq, true
+	prev, prevRx, seen := m.last, m.lastRx, m.seen
+	m.last, m.lastRx, m.seen = seq, f.RxTime, true
 	if !seen {
 		return
 	}
 
 	missed, restart := seqGap(prev, seq, m.spec.counter.modulus())
+	// A counter that wraps in a small range can't tell a restart from a long
+	// gap on its own. When the frames are too far apart for the missing
+	// numbers to have been sent, the sender restarted.
+	if !restart && missed > 0 && !couldHaveSent(missed, f.RxTime.Sub(prevRx), m.spec.fastest()) {
+		restart, missed = true, 0
+	}
 	if restart {
 		m.restarts.Inc()
 		log.Printf("%s: %s counter went from %d back to %d; sender restarted", m.iface, m.spec.name, prev, seq)
