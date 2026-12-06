@@ -89,6 +89,8 @@ Every message:
 - `can_frames_missed_total` — gaps in the counter.
 - `can_sequence_restarts_total` — the counter went backwards, meaning the sender restarted. Never counted as missed.
 
+"Backwards" means a step of at least half the counter's range, since a counter alone can't tell a restart from a long gap. A 4-byte counter never gets near that; an 8-bit one does. A sender that stops above 128 and restarts at 0 is counted as 255 minus its last value frames lost instead of a restart (on the bench, `cabin_temp` stopping at 133 counted 122).
+
 Timing and counters disagree in predictable ways:
 
 - Timing can't tell a frame delayed by more than half a period from a lost one; a counter can, because the late frame still carries the next number.
@@ -97,8 +99,10 @@ Timing and counters disagree in predictable ways:
 For a periodic message with a counter, the difference between the two missed counts shows these limits.
 
 ```promql
-# liveness: seconds since cabin_temp was last heard (alert above max_silence)
-time() - max by (can_id, message) (can_frame_last_seen_timestamp_seconds{message="cabin_temp"})
+# liveness: seconds since cabin_temp was last heard, as of the latest scrape (alert above max_silence).
+# Not time() - ...: that adds up to a scrape interval, enough to push a healthy 5 s heartbeat past 7.5 s.
+max by (can_id, message) (timestamp(can_frame_last_seen_timestamp_seconds{message="cabin_temp"}))
+  - max by (can_id, message) (can_frame_last_seen_timestamp_seconds{message="cabin_temp"})
 # event intervals (heatmap)
 sum by (le) (increase(can_frame_interval_seconds_bucket{message="cabin_temp"}[10m]))
 # flooding and missed heartbeats
