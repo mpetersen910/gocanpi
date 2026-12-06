@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"testing"
+	"time"
 )
 
 func TestParseByteRange(t *testing.T) {
@@ -62,6 +63,50 @@ func TestSeqGap(t *testing.T) {
 		if missed != c.missed || restart != c.restart {
 			t.Errorf("%s: seqGap(%d, %d) = %d, %v; want %d, %v", c.name, c.last, c.seq, missed, restart, c.missed, c.restart)
 		}
+	}
+}
+
+func TestCouldHaveSent(t *testing.T) {
+	gap := 100 * time.Millisecond
+	// 122 missing plus the frame that arrived is 123 sends. At one per 100 ms
+	// that needs over 12 s, so 3 s of silence cannot be a gap.
+	if couldHaveSent(122, 3*time.Second, gap) {
+		t.Error("122 frames in 3 s at one per 100 ms was accepted as a gap")
+	}
+	// Ten missing frames fit in 3 s, even without the queue slack.
+	if !couldHaveSent(10, 3*time.Second, gap) {
+		t.Error("10 frames in 3 s at one per 100 ms was rejected")
+	}
+	// No promised interval, and a clock step backwards: no basis to judge.
+	if !couldHaveSent(122, 3*time.Second, 0) || !couldHaveSent(122, -time.Second, gap) {
+		t.Error("an unknowable case was treated as a restart")
+	}
+}
+
+func TestCounterMonitorRestartByTiming(t *testing.T) {
+	const iface = "test-restart"
+	field := counterField{offset: 2, width: 1}
+	s := messageSpec{
+		key: idKey{id: 0x400}, name: "cabin_temp", kind: typeEvent,
+		minGap: 100 * time.Millisecond, counter: &field,
+	}
+	m := newCounterMonitor(iface, s)
+
+	frame := func(seq byte, at time.Duration) Frame {
+		return Frame{Data: []byte{0, 0, seq}, RxTime: time.Unix(0, 0).Add(at)}
+	}
+	// The sender stops at 133 and comes back at 0 three seconds later.
+	// That is a step of 123, under half of 256, so the counter alone reads it as 122 lost.
+	m.observe(frame(133, 0))
+	m.observe(frame(0, 3*time.Second))
+	m.observe(frame(1, 3*time.Second+100*time.Millisecond))
+
+	labels := s.labels(iface)
+	if got := counterValue(t, framesMissed, labels...); got != 0 {
+		t.Errorf("missed = %v, want 0", got)
+	}
+	if got := counterValue(t, sequenceRestarts, labels...); got != 1 {
+		t.Errorf("restarts = %v, want 1", got)
 	}
 }
 

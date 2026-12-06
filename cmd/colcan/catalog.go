@@ -50,6 +50,14 @@ type messageSpec struct {
 	counter    *counterField // optional
 }
 
+// fastest is the shortest time the spec allows between two frames.
+func (s messageSpec) fastest() time.Duration {
+	if s.kind == typePeriodic {
+		return s.period
+	}
+	return s.minGap
+}
+
 // labels are the label values every catalog metric carries.
 func (s messageSpec) labels(iface string) []string {
 	return []string{iface, s.key.label(), s.name}
