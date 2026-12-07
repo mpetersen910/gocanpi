@@ -121,6 +121,16 @@ sum by (message) (increase(can_sequence_restarts_total[1h]))
 sum by (can_id) (rate(can_frames_received_total[1m]))
 ```
 
+### Dashboard
+
+can-gitops provisions a Grafana dashboard for these metrics (`monitoring/dashboards/can-bench.json`). Below, `gencan-burst` sends 200 × `7FF` on `can0` once a minute next to the standard schedule at `-scale 0.5`.
+
+![CAN bench dashboard: health and traffic panels](docs/images/grafana-health-traffic.png)
+
+![CAN bench dashboard: timing panels](docs/images/grafana-timing.png)
+
+Each pulse adds about 10 estimated misses for `100` while its counter shows none lost: the schedule's frames waited behind the burst in `can0`'s tx queue instead of being dropped. The heatmap shows the same pulse once a minute: one interval at 10× or more (the gap), then a run under 0.25× (the delayed frames arriving back to back). Worst interval shows the pulse delays `200` and `300` as well.
+
 ## gencan
 
 ```bash
